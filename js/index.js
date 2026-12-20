@@ -253,6 +253,33 @@ function showHome() {
         ))
 }
 
+// 以季度起始月推算跨年首播日，資料明列的年份優先。
+function premiereDate(item, year, month) {
+    const [m, d] = item.date.normalize("NFKC").split("/").map(value => parseInt(value, 10))
+    if (!m || !d) return null
+
+    let premiereYear = Number(item.year || year)
+    if (!item.year) {
+        if (m - month > 6) premiereYear--
+        if (month - m > 6) premiereYear++
+    }
+    // 舊資料有 25:00 等深夜時段，星期依表列日期決定。
+    return new Date(Date.UTC(premiereYear, m - 1, d))
+}
+
+function premiereMinutes(time) {
+    // 時間未定的作品排在同日最後，包含 25:00 等深夜時段之後。
+    if (!time) return Infinity
+    const [hour, minute] = time.split(":").map(Number)
+    return hour * 60 + minute
+}
+
+function comparePremieres(a, b) {
+    if (!a.premiere) return b.premiere ? 1 : 0
+    if (!b.premiere) return -1
+    return a.premiere - b.premiere || premiereMinutes(a.time) - premiereMinutes(b.time) || 0
+}
+
 async function loadData({
     js,
     type,
@@ -261,26 +288,9 @@ async function loadData({
 }) {
     try {
         // 讓動畫按時間排序
-        const sorted_anime = (await loadJson(js)).sort((a, b) => {
-            //new Date(year, month[, day[, hour[, minutes[, seconds[, milliseconds]]]]]);
-            let aTime = new Date(
-                year,
-                a.date.split("/")[0], a.date.split("/")[1],
-                a.time.split(":")[0] || "23", a.time.split(":")[1] || "59" // 如果只有日期，預設 23:59，讓他排在該日期的最後面
-            );
-            let bTime = new Date(
-                year,
-                b.date.split("/")[0], b.date.split("/")[1],
-                b.time.split(":")[0] || "23", b.time.split(":")[1] || "59" // 如果只有日期，預設 23:59，讓他排在該日期的最後面
-            );
-            // 如果其中一個沒日期, aTime - bTime 會是 NaN
-            if (isNaN(aTime - bTime)) {
-                if (a.date == b.date) return 0; // aTime 跟 bTime 都是 invalid
-                if (a.date == "") return 1; // aTime invalid, bTime valid, a 要在 b 後面
-                if (b.date == "") return -1; // aTime valid, bTime invalid, a 要在 b 前面
-            } else
-                return aTime - bTime;
-        });
+        const sorted_anime = (await loadJson(js))
+            .map(item => ({ ...item, premiere: premiereDate(item, year, month) }))
+            .sort(comparePremieres)
         $("#content").attr('class', '').html('')
         let typeChinsese = {
             waterfall: "瀑布流",
@@ -290,11 +300,11 @@ async function loadData({
         hwHeader(`${year} 年 ${month} 月${month2Season(month)}番`, typeChinsese[type])
         switch (type) {
             case "waterfall":
-                return waterfall(sorted_anime, year)
+                return waterfall(sorted_anime)
             case "info":
-                return info(sorted_anime, year)
+                return info(sorted_anime)
             case "schedule":
-                return schedule(sorted_anime, year)
+                return schedule(sorted_anime)
         }
     } catch (err) {
         $("#content").attr('class', '').html(`<div class="mdui-typo">蹦蹦爆炸了，請稍後再試。<pre>錯誤原因：\n${err}</pre></div>`)
@@ -315,7 +325,7 @@ async function loadJson(js) {
     return anime_data
 }
 
-function waterfall(Anime, year) {
+function waterfall(Anime) {
     let container = $('<div class="waterfall"></div>')
     for (let item of Anime) {
         $(container).append(
@@ -328,14 +338,14 @@ function waterfall(Anime, year) {
                     <div class="originalName">${item.originalName}</div>
                 </div>
             </div>`).click(function () {
-                showAnimeInfoDialog(item, year)
+                showAnimeInfoDialog(item)
             })
         )
     }
     $("#content").append(container)
 }
 
-function schedule(Anime, year) {
+function schedule(Anime) {
     $("#content").append(`<div class="schedule"></div>`)
     for (day of showDate) {
         $(`#content>.schedule`).append(
@@ -350,15 +360,8 @@ function schedule(Anime, year) {
         </div>`
     )
     for (let item of Anime) {
-        let animeDay;
-        let time = `${item.date} ${item.time}`
-        if (item.date == "" || item.date.split("/")[1] == "") {
-            animeDay = 'unknown'
-            time = ''
-        } else {
-            let setTime = new Date((item.year || year) + "/" + item.date)
-            animeDay = week[setTime.getDay()]; //星期
-        }
+        const animeDay = item.premiere ? week[item.premiere.getUTCDay()] : 'unknown'
+        const time = item.premiere ? `${item.date} ${item.time}` : ''
         $(`#${animeDay}`).append(function () {
             return $(`<div class="mdui-list-item mdui-ripple">
                 <div class="mdui-list-item-content" title="${item.name}">
@@ -366,7 +369,7 @@ function schedule(Anime, year) {
                     <div class="mdui-list-item-text">${time}</div>
                 </div>
             </div>`).click(function () {
-                showAnimeInfoDialog(item, year)
+                showAnimeInfoDialog(item)
             })
         })
     }
@@ -375,7 +378,7 @@ function schedule(Anime, year) {
     }
 }
 
-function info(Anime, year) {
+function info(Anime) {
     for (day of showDate) {
         $(`#content`).append(
             `<div id="${day.id}">
@@ -391,10 +394,8 @@ function info(Anime, year) {
         </div>`
     )
     for (let item of Anime) {
-        let setTime = new Date((item.year || year) + "/" + item.date)
-        let animeDay = week[setTime.getDay()]; //星期
-        let time = `${item.date}(${weekChinese[setTime.getDay()]}) ${item.time}`
-        if (item.date == "" || item.date.split("/")[1] == "") time = "", animeDay = 'unknown'
+        const animeDay = item.premiere ? week[item.premiere.getUTCDay()] : 'unknown'
+        const time = premiereLabel(item)
         $(`#${animeDay}>.info`).append($(
             `<div class="card">
                 <div class="image" style="background-image:url('${item.img}')">
@@ -409,16 +410,19 @@ function info(Anime, year) {
                     <div class="description">${item.description}</div>
                 </div>
             </div>`
-        ).click(function () { showAnimeInfoDialog(item, year) }))
+        ).click(function () { showAnimeInfoDialog(item) }))
     }
     if ($("#unknown > .info > *").length == 0)
         $(`[al-time-unknown]`).remove()
 }
 
-function showAnimeInfoDialog(item, year) {
+function premiereLabel(item) {
+    return item.premiere ? `${item.date}(${weekChinese[item.premiere.getUTCDay()]}) ${item.time}` : ''
+}
+
+function showAnimeInfoDialog(item) {
     let animeId = md5((item.url || item.name) + '_S' + item.season)
-    let time = `${item.date}(${weekChinese[new Date((item.year || year) + "/" + item.date).getDay()]}) ${item.time}`
-    if (item.date.trim() === "" || !item.date) time = "播出時間未知"
+    const time = premiereLabel(item) || "播出時間未知"
     // 動畫詳細資料清單
     let displayItems = []
     displayItems.push({ icon: 'access_time', title: '播出時間', content: time })
