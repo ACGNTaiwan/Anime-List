@@ -77,6 +77,9 @@ const indexData = {
         7: "anime2026.07.json",
         10: "anime2026.10.json"
     },
+    2027: {
+        1: "anime2027.01.json",
+    },
 };
 const bg = arrayShuffle([
     'anime-data/img/index/E382ADE383BCE38393E382B8E383A5E382A2E383AB.png',
